@@ -2,6 +2,10 @@ name: AegisPay CI-CD
 on:
   pull_request:
     branches: [dev, testing, staging, prod]
+
+  push:
+    branches: [dev]
+
 concurrency:
   group: deploy-${{ github.base_ref }}
 jobs:
