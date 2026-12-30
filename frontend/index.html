@@ -1,0 +1,13 @@
+<!DOCTYPE html>
+<html>
+<head><title>AegisPay Unified Portal</title></head>
+<body>
+ <h1>AegisPay Merchant Portal</h1>
+ <button onclick="fetch('/dev/api/
+status').then(r=>r.json()).then(d=>alert(JSON.stringify(d)))">Check Dev</button>
+ <button onclick="fetch('/testing/api/
+status').then(r=>r.json()).then(d=>alert(JSON.stringify(d)))">Check Testing</button>
+ <button onclick="fetch('/staging/api/
+status').then(r=>r.json()).then(d=>alert(JSON.stringify(d)))">Check Staging</button>
+</body>
+</html>
