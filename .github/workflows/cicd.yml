@@ -1,13 +1,11 @@
 name: AegisPay CI-CD
 on:
-  pull_request:
-    branches: [dev, testing, staging, prod]
-
   push:
     branches: [dev]
-
-concurrency:
-  group: deploy-${{ github.base_ref }}
+  pull_request:
+    branches: [dev, testing, prod]
+env:
+  ENV_NAME: ${{ github.base_ref || github.ref_name }}
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -37,19 +35,24 @@ jobs:
   deploy:
     needs: test
     runs-on: ubuntu-latest
-    env:
-      ENV_NAME: ${{ github.base_ref }}
-      PORT: ${{ github.base_ref == 'dev' && '3001' || github.base_ref == 'testing' && '3002' || github.base_ref == 'staging' && '3003' || '3004' }}
     steps:
       - uses: actions/download-artifact@v4
         with: { name: app }
+      - name: Choose port
+        run: |
+          case "$ENV_NAME" in
+            dev) echo "PORT=3001" >> "$GITHUB_ENV" ;;
+            testing) echo "PORT=3002" >> "$GITHUB_ENV" ;;
+            prod) echo "PORT=3003" >> "$GITHUB_ENV" ;;
+            *) echo "Unknown environment: $ENV_NAME"; exit 1 ;;
+          esac
       - uses: appleboy/scp-action@v1
         with:
           host: ${{ secrets.EC2_HOST }}
           username: ${{ secrets.EC2_USER }}
           key: ${{ secrets.EC2_KEY }}
           source: app.tar.gz
-          target: /tmp/aegispay-${{ github.base_ref }}
+          target: /tmp/aegispay-${{ env.ENV_NAME }}
       - uses: appleboy/ssh-action@v1
         with:
           host: ${{ secrets.EC2_HOST }}
@@ -60,11 +63,10 @@ jobs:
             set -e
             APP_DIR=/var/www/aegispay/$ENV_NAME
             sudo mkdir -p $APP_DIR
-            sudo chown www-data:www-data /var/www/aegispay
             sudo chmod 755 /var/www/aegispay
             sudo tar -xzf /tmp/aegispay-$ENV_NAME/app.tar.gz -C $APP_DIR
             sudo chown -R $USER:www-data $APP_DIR
-            sudo install -o www-data -g www-data -m 644 $APP_DIR/frontend/index.html /var/www/aegispay/index.html
+            sudo install -m 644 $APP_DIR/frontend/index.html /var/www/aegispay/index.html
             cd $APP_DIR/backend
             npm install --omit=dev
             pm2 delete aegis-$ENV_NAME || true
