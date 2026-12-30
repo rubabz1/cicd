@@ -1,0 +1,75 @@
+name: AegisPay CI-CD
+on:
+  push:
+    branches: [dev]
+  pull_request:
+    branches: [dev, testing, prod]
+env:
+  ENV_NAME: ${{ github.base_ref || github.ref_name }}
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: |
+          test -f frontend/index.html
+          cd backend && npm install && node --check server.js
+      - run: tar --exclude=node_modules --exclude='*.log' -czf app.tar.gz backend frontend
+      - uses: actions/upload-artifact@v4
+        with: { name: app, path: app.tar.gz }
+  test:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: app }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: |
+          tar -xzf app.tar.gz
+          cd backend && npm install
+          APP_ENV=ci PORT=3999 node server.js &
+          curl --retry 10 --retry-delay 1 --retry-connrefused -fsS http://localhost:3999/api/status | grep '"environment":"ci"'
+  deploy:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: app }
+      - name: Choose port
+        run: |
+          case "$ENV_NAME" in
+            dev) echo "PORT=3001" >> "$GITHUB_ENV" ;;
+            testing) echo "PORT=3002" >> "$GITHUB_ENV" ;;
+            prod) echo "PORT=3003" >> "$GITHUB_ENV" ;;
+            *) echo "Unknown environment: $ENV_NAME"; exit 1 ;;
+          esac
+      - uses: appleboy/scp-action@v1
+        with:
+          host: ${{ secrets.EC2_HOST }}
+          username: ${{ secrets.EC2_USER }}
+          key: ${{ secrets.EC2_KEY }}
+          source: app.tar.gz
+          target: /tmp/aegispay-${{ env.ENV_NAME }}
+      - uses: appleboy/ssh-action@v1
+        with:
+          host: ${{ secrets.EC2_HOST }}
+          username: ${{ secrets.EC2_USER }}
+          key: ${{ secrets.EC2_KEY }}
+          envs: ENV_NAME,PORT
+          script: |
+            set -e
+            APP_DIR=/var/www/aegispay/$ENV_NAME
+            sudo mkdir -p $APP_DIR
+            sudo chmod 755 /var/www/aegispay
+            sudo tar -xzf /tmp/aegispay-$ENV_NAME/app.tar.gz -C $APP_DIR
+            sudo chown -R $USER:www-data $APP_DIR
+            sudo install -m 644 $APP_DIR/frontend/index.html /var/www/aegispay/index.html
+            cd $APP_DIR/backend
+            npm install --omit=dev
+            pm2 delete aegis-$ENV_NAME || true
+            APP_ENV=$ENV_NAME PORT=$PORT pm2 start server.js --name aegis-$ENV_NAME
+            pm2 save
+            curl --retry 10 --retry-delay 1 --retry-connrefused -fsS http://localhost:$PORT/api/status | grep "\"environment\":\"$ENV_NAME\""
